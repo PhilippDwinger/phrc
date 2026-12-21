@@ -299,8 +299,43 @@ def max_encode(
         real_counts[sym] = real_counts.get(sym, 0) + 1
     i += step_len
 
-  adapt_codes, _ = _build_huffman_from_counts(real_counts)
-  adapt_choices = _optimal_parse(text, static_list, dynamic_list, adapt_codes)
+  adapt_choices = fixed_choices
+  adapt_codes = fixed_codes
+  for _ in range(8):
+    adapt_counts = {}
+    i = 0
+    while i < n:
+      kind, step_len, tok_id = adapt_choices[i]
+      if kind in (0, 1):
+        sym = (kind, tok_id)
+        adapt_counts[sym] = adapt_counts.get(sym, 0) + 1
+      else:
+        for b in text[i].encode("utf-8"):
+          sym = (2, b)
+          adapt_counts[sym] = adapt_counts.get(sym, 0) + 1
+      i += step_len
+
+    new_codes, _ = _build_huffman_from_counts(adapt_counts)
+    new_choices = _optimal_parse(text, static_list, dynamic_list, new_codes)
+    if new_choices == adapt_choices:
+      adapt_codes = new_codes
+      break
+    adapt_choices = new_choices
+    adapt_codes = new_codes
+  adapt_counts = {}
+  i = 0
+  while i < n:
+    kind, step_len, tok_id = adapt_choices[i]
+    if kind in (0, 1):
+      sym = (kind, tok_id)
+      adapt_counts[sym] = adapt_counts.get(sym, 0) + 1
+    else:
+      for b in text[i].encode("utf-8"):
+        sym = (2, b)
+        adapt_counts[sym] = adapt_counts.get(sym, 0) + 1
+    i += step_len
+  adapt_codes, _ = _build_huffman_from_counts(adapt_counts)
+  real_counts = adapt_counts
   adapt_body = _pack_bitstream(text, adapt_choices, adapt_codes)
 
   raw_adapt_meta = bytearray(raw_dyn)
@@ -308,7 +343,7 @@ def max_encode(
   for (kind, val), freq in sorted(real_counts.items()):
     raw_adapt_meta.append(kind)
     raw_adapt_meta.append(val)
-    raw_adapt_meta.extend(min(freq, 65535).to_bytes(2, "big"))
+    raw_adapt_meta.extend(freq.to_bytes(4, "big"))
 
   a_type, a_payload = _compress_meta(bytes(raw_adapt_meta), static_list)
   adapt_total = (
@@ -428,8 +463,8 @@ def max_decode(data: bytes, static_list: list[str] | None = None) -> str:
     for _ in range(n_counts):
       kind = raw[idx]
       val = raw[idx + 1]
-      freq = int.from_bytes(raw[idx + 2 : idx + 4], "big")
-      idx += 4
+      freq = int.from_bytes(raw[idx + 2 : idx + 6], "big")
+      idx += 6
       real_counts[(kind, val)] = freq
     _, root = _build_huffman_from_counts(real_counts)
 

@@ -1,19 +1,24 @@
 import random
 import zlib
-from sequence_mapping.dynamic_sequences import (
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from phrc.sequence_mapping.dynamic_sequences import (
     build_optimal_dynamic_tokens,
     only_dynamic_decode,
     only_dynamic_encode,
 )
-from sequence_mapping.hybrid_sequences import (
+from phrc.sequence_mapping.hybrid_sequences import (
     hybrid_decode,
     hybrid_encode,
 )
-from sequence_mapping.max_sequences import (
+from phrc.sequence_mapping.max_sequences import (
     max_decode,
     max_encode,
 )
-from sequence_mapping.static_sequences import (
+from phrc.sequence_mapping.static_sequences import (
     load_static_datasets,
     only_static_decode,
     only_static_encode,

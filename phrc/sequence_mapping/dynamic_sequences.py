@@ -156,6 +156,8 @@ def only_dynamic_encode(
   return header_block + bytes(body)
 
 def only_dynamic_decode(data: bytes) -> str:
+  if not data:
+    raise ValueError("Leere Dynamic-Sequenzdaten")
   is_compressed = data[0] == 1
   header_len = int.from_bytes(data[1:5], "big")
   header_payload = data[5 : 5 + header_len]

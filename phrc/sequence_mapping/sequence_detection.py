@@ -1,21 +1,19 @@
 def find_raw_sequences(text: str, max_len: int = 64) -> dict[str, int]:
-  raw = text.encode("utf-8")
-  mv = memoryview(raw)
-  n = len(raw)
+  n = len(text)
   ergebnisse = {}
   gesehen = set()
 
   for i in range(n):
     limit = min(i + max_len + 1, n + 1)
     for j in range(i + 2, limit):
-      teil = mv[i:j]
+      teil = text[i:j]
       if teil in gesehen:
         continue
       gesehen.add(teil)
 
-      anzahl = raw.count(teil)
+      anzahl = text.count(teil)
       if anzahl > 1:
-        ergebnisse[bytes(teil).decode("utf-8", errors="ignore")] = anzahl
+        ergebnisse[teil] = anzahl
       else:
         break
 
@@ -38,4 +36,3 @@ def filter_raw_sequences(sequences_dict: dict[str, int]) -> dict[str, int]:
       clean[seq] = count
 
   return dict(sorted(clean.items(), key=lambda x: x[1], reverse=True))
-
