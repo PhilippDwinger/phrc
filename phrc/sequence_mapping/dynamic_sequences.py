@@ -1,50 +1,65 @@
-from phrc.sequence_mapping.sequence_detection import find_raw_sequences
 import lzma
+
+from phrc.sequence_mapping.sequence_detection import find_raw_sequences
 
 def build_optimal_dynamic_tokens(
     text: str, token_cost: int = 1
 ) -> tuple[list[str], dict[str, int]]:
+  raw = find_raw_sequences(text, max_len=48)
+  candidates = []
+
+  for seq, count in raw.items():
+    if "\x00" in seq:
+      continue
+    seq_len = len(seq.encode("utf-8"))
+    savings = (seq_len * count) - (seq_len + 2 + count * token_cost)
+    if savings > 0:
+      candidates.append((savings, seq))
+
+  candidates.sort(reverse=True)
+
   working_text = text
   header_list = []
 
-  for _ in range(254):
-    raw = find_raw_sequences(working_text)
-    if not raw:
+  for _, seq in candidates:
+    if len(header_list) >= 254:
       break
-
-    best_seq = None
-    best_savings = 0
-
-    for seq, count in raw.items():
-      if "\x00" in seq:
-        continue
-
-      seq_len = len(seq)
-      savings = (seq_len * count) - (seq_len + 2 + count * token_cost)
-
-      if savings > best_savings:
-        best_savings = savings
-        best_seq = seq
-
-    if best_seq is None:
-      break
-
-    header_list.append(best_seq)
-    working_text = working_text.replace(best_seq, "\x00")
+    real_count = working_text.count(seq)
+    if real_count < 2:
+      continue
+    seq_len = len(seq.encode("utf-8"))
+    real_savings = (seq_len * real_count) - (
+        seq_len + 2 + real_count * token_cost
+    )
+    if real_savings > 0:
+      header_list.append(seq)
+      working_text = working_text.replace(seq, "\x00")
 
   items = []
   i = 0
   n = len(text)
-  temp_map = {seq: idx for idx, seq in enumerate(header_list)}
+  trie = {}
+  for idx, seq in enumerate(header_list):
+    node = trie
+    for ch in seq:
+      node = node.setdefault(ch, {})
+    node["_id"] = idx
+
   while i < n:
-    matched = False
-    for seq in header_list:
-      if text.startswith(seq, i):
-        items.append((True, temp_map[seq]))
-        i += len(seq)
-        matched = True
-        break
-    if not matched:
+    node = trie
+    j = i
+    best_id = None
+    best_j = i
+    while j < n and text[j] in node:
+      node = node[text[j]]
+      j += 1
+      if "_id" in node:
+        best_id = node["_id"]
+        best_j = j
+    if best_id is not None:
+      items.append((True, best_id))
+      i = best_j
+    else:
       items.append((False, text[i]))
       i += 1
 
@@ -90,6 +105,7 @@ def build_optimal_dynamic_tokens(
   header_list.sort(key=len, reverse=True)
   token_map = {seq: idx for idx, seq in enumerate(header_list)}
   return header_list, token_map
+
 
 def only_dynamic_encode(
     text: str, header_list: list[str], token_map: dict[str, int]
