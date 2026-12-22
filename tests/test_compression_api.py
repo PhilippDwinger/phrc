@@ -4,7 +4,7 @@ import random
 import string
 
 from phrc import build_template_profile, compress_text, decompress_text
-from phrc.compression import (
+from phrc.api import (
     _CODEC_DYNAMIC,
     _CODEC_HYBRID,
     _CODEC_STATIC,
