@@ -1,10 +1,13 @@
 import random
+import string
+import time
 import zlib
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from phrc import build_template_profile, compress_text, decompress_text
 from phrc.sequence_mapping.dynamic_sequences import (
     build_optimal_dynamic_tokens,
     only_dynamic_decode,
@@ -151,3 +154,113 @@ print(
     f"Unkomprimierte Einzelzeichen ({max_stats['raw_chars_used']}x):"
     f" {max_stats['raw_bytes_compressed']} B"
 )
+
+print("\n--- SHARED TEMPLATE PROFILE BENCHMARK ---")
+profile_training = "".join(
+    f"transaction_id = T{i}; "
+    f"user_name = U{i % 8}; "
+    f"response_status = 200; "
+    f"service_name = checkout-api; "
+    f"city = Berlin\n"
+    for i in range(20)
+)
+template_profile = build_template_profile(profile_training)
+profile_zlib_dictionary = template_profile[-32768:]
+profile_rng = random.Random(20261222)
+
+
+def make_profile_records(record_count: int) -> str:
+  records = []
+  for _ in range(record_count):
+    transaction_id = "".join(
+        profile_rng.choices(string.hexdigits.lower(), k=24)
+    )
+    user_name = "".join(
+        profile_rng.choices(string.ascii_lowercase + string.digits, k=16)
+    )
+    response_status = profile_rng.choice((200, 201, 404, 500))
+    city = profile_rng.choice(("Berlin", "Tokyo", "Paris", "Seattle"))
+    records.append(
+        f"transaction_id = {transaction_id}; "
+        f"user_name = {user_name}; "
+        f"response_status = {response_status}; "
+        f"service_name = checkout-api; "
+        f"city = {city}\n"
+    )
+  return "".join(records)
+
+
+profile_files = [make_profile_records(50) for _ in range(5)]
+profile_results = {
+    "zlib": 0,
+    "zlib_shared_dictionary": 0,
+    "hybrid": 0,
+    "hybrid_profile": 0,
+}
+hybrid_seconds = 0.0
+hybrid_profile_seconds = 0.0
+for records in profile_files:
+  source_bytes = records.encode("utf-8")
+  profile_results["zlib"] += len(zlib.compress(source_bytes))
+
+  zlib_compressor = zlib.compressobj(
+      level=9, zdict=profile_zlib_dictionary
+  )
+  profile_results["zlib_shared_dictionary"] += len(
+      zlib_compressor.compress(source_bytes) + zlib_compressor.flush()
+  )
+
+  start = time.perf_counter()
+  hybrid_plain = compress_text(records, mode="hybrid")
+  hybrid_seconds += time.perf_counter() - start
+  profile_results["hybrid"] += len(hybrid_plain)
+  assert decompress_text(hybrid_plain) == records
+
+  start = time.perf_counter()
+  hybrid_with_profile = compress_text(
+      records, mode="hybrid", template_profile=template_profile
+  )
+  hybrid_profile_seconds += time.perf_counter() - start
+  profile_results["hybrid_profile"] += len(hybrid_with_profile)
+  assert decompress_text(
+      hybrid_with_profile, template_profile=template_profile
+  ) == records
+
+print(
+    f"Dateien: {len(profile_files)} x 50 Zeilen | "
+    f"Profil einmalig: {len(template_profile)} B"
+)
+print(f"Zlib Standard: {profile_results['zlib']} B")
+print(
+    "Zlib mit geteiltem Profil-Woerterbuch: "
+    f"{profile_results['zlib_shared_dictionary']} B"
+)
+print(
+    f"Hybrid ohne Profil: {profile_results['hybrid']} B "
+    f"({hybrid_seconds:.2f} s)"
+)
+print(
+    f"Hybrid mit Profil: {profile_results['hybrid_profile']} B Daten + "
+    f"{len(template_profile)} B Profil = "
+    f"{profile_results['hybrid_profile'] + len(template_profile)} B "
+    f"({hybrid_profile_seconds:.2f} s)"
+)
+print("Alle Hybrid-Dateien verlustfrei:", True)
+
+max_sample = profile_files[0].splitlines(keepends=True)[:12]
+max_records = "".join(max_sample)
+for label, profile in (
+    ("ohne Profil", None),
+    ("mit Profil", template_profile),
+):
+  start = time.perf_counter()
+  max_encoded = compress_text(
+      max_records, mode="max", template_profile=profile
+  )
+  elapsed = time.perf_counter() - start
+  restored = decompress_text(max_encoded, template_profile=profile)
+  print(
+      f"Max {label}: {len(max_encoded)} B, "
+      f"Codec-ID {max_encoded[5]}, {elapsed:.2f} s, "
+      f"verlustfrei={restored == max_records}"
+  )
